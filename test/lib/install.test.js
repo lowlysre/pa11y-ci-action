@@ -11,20 +11,23 @@ test('installPa11yCi uses a fresh production dependency manifest for every invoc
 	const directories = [];
 	const execute = async (command, args, {cwd}) => {
 		assert.equal(command, 'npm');
-		assert.ok(args.includes('--omit=dev'));
-		assert.ok(args.includes('--ignore-scripts=false'));
-		assert.ok(args.includes('--no-save'));
-		assert.ok(args.includes('--loglevel=error'));
-		assert.deepEqual(JSON.parse(fs.readFileSync(path.join(cwd, 'package.json'))), {
-			private: true, dependencies: {'pa11y-ci': '4.1.1'}
-		});
-		directories.push(cwd);
-		const binDirectory = path.join(cwd, 'node_modules', 'pa11y-ci', 'bin');
-		fs.mkdirSync(binDirectory, {recursive: true});
-		fs.writeFileSync(path.join(binDirectory, 'pa11y-ci.js'), '');
+		if (args[0] === 'install') {
+			assert.ok(args.includes('--omit=dev'));
+			assert.ok(args.includes('--ignore-scripts=false'));
+			assert.ok(args.includes('--no-save'));
+			assert.ok(args.includes('--loglevel=error'));
+			assert.deepEqual(JSON.parse(fs.readFileSync(path.join(cwd, 'package.json'))), {
+				private: true, dependencies: {'pa11y-ci': '4.1.1'}
+			});
+			directories.push(cwd);
+			const binDirectory = path.join(cwd, 'node_modules', 'pa11y-ci', 'bin');
+			fs.mkdirSync(binDirectory, {recursive: true});
+			fs.writeFileSync(path.join(binDirectory, 'pa11y-ci.js'), '');
+		}
 	};
+	const getExecOutput = async () => ({exitCode: 0, stdout: '', stderr: ''});
 	for (let index = 0; index < 2; index++) {
-		const binary = await installPa11yCi('4.1.1', {tempDirectory, execute});
+		const binary = await installPa11yCi('4.1.1', {tempDirectory, execute, getExecOutput});
 		assert.ok(fs.existsSync(binary));
 	}
 	assert.notEqual(directories[0], directories[1]);
@@ -38,8 +41,47 @@ test('installPa11yCi rejects unsupported Node versions before installing', async
 test('installPa11yCi propagates installation failures', async t => {
 	const tempDirectory = fs.mkdtempSync(path.join(os.tmpdir(), 'pa11y-ci-install-test-'));
 	t.after(() => fs.rmSync(tempDirectory, {recursive: true, force: true}));
+	const calls = [];
 	await assert.rejects(installPa11yCi('4.1.1', {
 		tempDirectory,
-		execute: async () => { throw new Error('npm failed'); }
+		getExecOutput: async () => ({exitCode: 0, stdout: '', stderr: ''}),
+		execute: async (command, args) => {
+			calls.push({command, args});
+			if (args[0] === 'install') {
+				throw new Error('npm failed');
+			}
+		}
 	}), /npm failed/);
+	assert.deepEqual(calls.map(call => call.args), [
+		['config', 'set', 'allow-scripts=puppeteer', '--location=project'],
+		[
+			'install', '--prefix', calls[1].args[2], '--omit=dev', '--ignore-scripts=false',
+			'--no-audit', '--no-fund', '--no-save', '--package-lock=false', '--loglevel=error'
+		],
+		['config', 'delete', 'allow-scripts', '--location=project']
+	]);
+});
+
+test('installPa11yCi restores the original allow-scripts setting', async () => {
+	const tempDirectory = fs.mkdtempSync(path.join(os.tmpdir(), 'pa11y-ci-install-test-'));
+	const calls = [];
+	const getExecOutput = async () => ({exitCode: 0, stdout: 'puppeteer,sharp', stderr: ''});
+	const execute = async (command, args, {cwd}) => {
+		calls.push({command, args});
+		if (args[0] === 'install') {
+			const binDirectory = path.join(cwd, 'node_modules', 'pa11y-ci', 'bin');
+			fs.mkdirSync(binDirectory, {recursive: true});
+			fs.writeFileSync(path.join(cwd, 'node_modules', 'pa11y-ci', 'bin', 'pa11y-ci.js'), '');
+		}
+	};
+	await installPa11yCi('4.1.1', {tempDirectory, execute, getExecOutput});
+	assert.deepEqual(calls.map(call => call.args), [
+		['config', 'set', 'allow-scripts=puppeteer', '--location=project'],
+		[
+			'install', '--prefix', calls[1].args[2], '--omit=dev', '--ignore-scripts=false',
+			'--no-audit', '--no-fund', '--no-save', '--package-lock=false', '--loglevel=error'
+		],
+		['config', 'set', 'allow-scripts=puppeteer,sharp', '--location=project']
+	]);
+	fs.rmSync(tempDirectory, {recursive: true, force: true});
 });

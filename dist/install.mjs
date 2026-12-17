@@ -14947,7 +14947,7 @@ var require_util4 = __commonJS({
     var { getEncoding } = require_encoding();
     var { serializeAMimeType, parseMIMEType } = require_data_url();
     var { types } = __require("node:util");
-    var { StringDecoder } = __require("string_decoder");
+    var { StringDecoder: StringDecoder2 } = __require("string_decoder");
     var { btoa } = __require("node:buffer");
     var staticPropertyDescriptors = {
       enumerable: true,
@@ -15038,7 +15038,7 @@ var require_util4 = __commonJS({
             dataURL += serializeAMimeType(parsed);
           }
           dataURL += ";base64,";
-          const decoder = new StringDecoder("latin1");
+          const decoder = new StringDecoder2("latin1");
           for (const chunk of bytes) {
             dataURL += btoa(decoder.write(chunk));
           }
@@ -15067,7 +15067,7 @@ var require_util4 = __commonJS({
         }
         case "BinaryString": {
           let binaryString = "";
-          const decoder = new StringDecoder("latin1");
+          const decoder = new StringDecoder2("latin1");
           for (const chunk of bytes) {
             binaryString += decoder.write(chunk);
           }
@@ -19508,6 +19508,9 @@ var _summary = new Summary();
 // node_modules/@actions/core/lib/platform.js
 import os4 from "os";
 
+// node_modules/@actions/exec/lib/exec.js
+import { StringDecoder } from "string_decoder";
+
 // node_modules/@actions/exec/lib/toolrunner.js
 import * as os3 from "os";
 import * as events from "events";
@@ -20222,6 +20225,38 @@ function exec(commandLine, args, options) {
     return runner.exec();
   });
 }
+function getExecOutput(commandLine, args, options) {
+  return __awaiter5(this, void 0, void 0, function* () {
+    var _a, _b;
+    let stdout = "";
+    let stderr = "";
+    const stdoutDecoder = new StringDecoder("utf8");
+    const stderrDecoder = new StringDecoder("utf8");
+    const originalStdoutListener = (_a = options === null || options === void 0 ? void 0 : options.listeners) === null || _a === void 0 ? void 0 : _a.stdout;
+    const originalStdErrListener = (_b = options === null || options === void 0 ? void 0 : options.listeners) === null || _b === void 0 ? void 0 : _b.stderr;
+    const stdErrListener = (data) => {
+      stderr += stderrDecoder.write(data);
+      if (originalStdErrListener) {
+        originalStdErrListener(data);
+      }
+    };
+    const stdOutListener = (data) => {
+      stdout += stdoutDecoder.write(data);
+      if (originalStdoutListener) {
+        originalStdoutListener(data);
+      }
+    };
+    const listeners = Object.assign(Object.assign({}, options === null || options === void 0 ? void 0 : options.listeners), { stdout: stdOutListener, stderr: stdErrListener });
+    const exitCode = yield exec(commandLine, args, Object.assign(Object.assign({}, options), { listeners }));
+    stdout += stdoutDecoder.end();
+    stderr += stderrDecoder.end();
+    return {
+      exitCode,
+      stdout,
+      stderr
+    };
+  });
+}
 
 // node_modules/@actions/core/lib/platform.js
 var platform = os4.platform();
@@ -20254,8 +20289,35 @@ import fs3 from "node:fs";
 import os6 from "node:os";
 import path4 from "node:path";
 import { createRequire } from "node:module";
+function parseAllowScripts(stdout) {
+  const value = stdout.trim();
+  if (!value || value === "undefined" || value === "null") {
+    return null;
+  }
+  if (value.startsWith("allow-scripts")) {
+    const match = value.match(/^allow-scripts\s*(?:=|\s)\s*(.+)$/);
+    if (!match) {
+      return null;
+    }
+    return parseAllowScripts(match[1]);
+  }
+  if (value.startsWith("[") && value.endsWith("]")) {
+    try {
+      const parsed = JSON.parse(value);
+      if (Array.isArray(parsed)) {
+        return parsed.length ? parsed.join(",") : null;
+      }
+    } catch {
+    }
+  }
+  if (/^["'].*["']$/.test(value)) {
+    return value.slice(1, -1) || null;
+  }
+  return value;
+}
 async function installPa11yCi(version, {
   execute = exec,
+  getExecOutput: getExecOutput2 = getExecOutput,
   tempDirectory = process.env.RUNNER_TEMP || os6.tmpdir(),
   nodeVersion = process.versions.node
 } = {}) {
@@ -20268,18 +20330,53 @@ async function installPa11yCi(version, {
   const directory = fs3.mkdtempSync(path4.join(tempDirectory, "pa11y-ci-action-runtime-"));
   const manifest = path4.join(directory, "package.json");
   fs3.writeFileSync(manifest, JSON.stringify({ private: true, dependencies: { "pa11y-ci": version } }));
-  await execute("npm", [
-    "install",
-    "--prefix",
-    directory,
-    "--omit=dev",
-    "--ignore-scripts=false",
-    "--no-audit",
-    "--no-fund",
-    "--no-save",
-    "--package-lock=false",
-    "--loglevel=error"
-  ], { cwd: directory });
+  const allowScriptsResult = await getExecOutput2("npm", ["config", "get", "allow-scripts"], {
+    cwd: directory,
+    ignoreReturnCode: true,
+    silent: true
+  });
+  const originalAllowScripts = parseAllowScripts(allowScriptsResult.stdout || "");
+  await execute("npm", ["config", "set", "allow-scripts=puppeteer", "--location=project"], { cwd: directory });
+  let installError;
+  try {
+    await execute("npm", [
+      "install",
+      "--prefix",
+      directory,
+      "--omit=dev",
+      "--ignore-scripts=false",
+      "--no-audit",
+      "--no-fund",
+      "--no-save",
+      "--package-lock=false",
+      "--loglevel=error"
+    ], { cwd: directory });
+  } catch (error2) {
+    installError = error2;
+  }
+  try {
+    if (originalAllowScripts) {
+      await execute("npm", [
+        "config",
+        "set",
+        `allow-scripts=${originalAllowScripts}`,
+        "--location=project"
+      ], { cwd: directory });
+    } else {
+      await execute("npm", ["config", "delete", "allow-scripts", "--location=project"], { cwd: directory });
+    }
+  } catch (error2) {
+    if (installError) {
+      throw new AggregateError(
+        [installError, error2],
+        `pa11y-ci installation failed and npm allow-scripts could not be restored: ${installError.message}; ${error2.message}`
+      );
+    }
+    throw error2;
+  }
+  if (installError) {
+    throw installError;
+  }
   return createRequire(manifest).resolve("pa11y-ci/bin/pa11y-ci.js");
 }
 

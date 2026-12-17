@@ -18,6 +18,7 @@ A GitHub Action wrapper for [pa11y-ci](https://github.com/pa11y/pa11y-ci): run W
   - [Use an existing `.pa11yci` config](#use-an-existing-pa11yci-config)
   - [Tune the failure threshold](#tune-the-failure-threshold)
   - [Pin or upgrade the pa11y-ci version](#pin-or-upgrade-the-pa11y-ci-version)
+  - [Handle npm 12 script restrictions](#handle-npm-12-script-restrictions)
   - [Post a sticky PR comment](#post-a-sticky-pr-comment)
   - [Save the full report](#save-the-full-report)
 - [Reference](#reference)
@@ -113,6 +114,39 @@ The `pa11y-ci-version` input accepts an npm version range. An exact version fixe
           urls: https://example.com
           pa11y-ci-version: '4.1.1'
 ```
+
+### Handle npm 12 script restrictions
+
+npm 12 blocks dependency install scripts unless the package is allowed. Puppeteer needs its install script to download Chromium. [npm's npm 12 breaking changes](https://github.blog/changelog/2026-06-09-upcoming-breaking-changes-for-npm-v12/) describe this as "npm 12 blocks dependency install scripts by default."
+
+The action temporarily allows the Puppeteer install script while installing pa11y-ci, then restores the previous `allow-scripts` setting. No workflow change is required for the action's runtime install.
+
+For project installs or CI setup outside this action, add Puppeteer to the project allowlist:
+
+```ini
+allow-scripts=puppeteer
+```
+
+You can set the same value for a run without changing the repository:
+
+```yaml
+      - run: npm install --global pa11y --allow-scripts=puppeteer
+```
+
+If Chromium is unavailable or cannot download, install a compatible browser in the job and set `chromeLaunchConfig.executablePath` in `.pa11yci`:
+
+```json
+{
+  "defaults": {
+    "chromeLaunchConfig": {
+      "executablePath": "/usr/bin/google-chrome",
+      "args": ["--no-sandbox"]
+    }
+  }
+}
+```
+
+An npm 12 project can keep `ignore-scripts=false` explicitly if its configuration or CI setup relies on that setting.
 
 ### Post a sticky PR comment
 
