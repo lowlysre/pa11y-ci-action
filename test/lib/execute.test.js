@@ -95,6 +95,8 @@ test('execute terminates a real subprocess that outlives its timeout', {timeout:
 		assert.match(error.stdout, /ready/);
 		return true;
 	});
-	await new Promise(resolve => setTimeout(resolve, 300));
+	for (let attempt = 0; attempt < 20 && child.exitCode === null && child.signalCode === null; attempt++) {
+		await new Promise(resolve => setTimeout(resolve, 50));
+	}
 	assert.ok(child.exitCode !== null || child.signalCode !== null);
 });
