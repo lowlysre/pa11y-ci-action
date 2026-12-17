@@ -20315,6 +20315,15 @@ function parseAllowScripts(stdout) {
   }
   return value;
 }
+async function getNpmMajor(getExecOutput2, directory) {
+  const result = await getExecOutput2("npm", ["--version"], {
+    cwd: directory,
+    ignoreReturnCode: true,
+    silent: true
+  });
+  const major = Number.parseInt((result.stdout || "").trim().split(".")[0], 10);
+  return Number.isFinite(major) ? major : 0;
+}
 async function installPa11yCi(version, {
   execute = exec,
   getExecOutput: getExecOutput2 = getExecOutput,
@@ -20330,49 +20339,69 @@ async function installPa11yCi(version, {
   const directory = fs3.mkdtempSync(path4.join(tempDirectory, "pa11y-ci-action-runtime-"));
   const manifest = path4.join(directory, "package.json");
   fs3.writeFileSync(manifest, JSON.stringify({ private: true, dependencies: { "pa11y-ci": version } }));
-  const allowScriptsResult = await getExecOutput2("npm", ["config", "get", "allow-scripts"], {
-    cwd: directory,
-    ignoreReturnCode: true,
-    silent: true
-  });
-  const originalAllowScripts = parseAllowScripts(allowScriptsResult.stdout || "");
-  await execute("npm", ["config", "set", "allow-scripts=puppeteer", "--location=project"], { cwd: directory });
+  const npmMajor = await getNpmMajor(getExecOutput2, directory);
   let installError;
-  try {
-    await execute("npm", [
-      "install",
-      "--prefix",
-      directory,
-      "--omit=dev",
-      "--ignore-scripts=false",
-      "--no-audit",
-      "--no-fund",
-      "--no-save",
-      "--package-lock=false",
-      "--loglevel=error"
-    ], { cwd: directory });
-  } catch (error2) {
-    installError = error2;
-  }
-  try {
-    if (originalAllowScripts) {
+  if (npmMajor >= 11) {
+    const allowScriptsResult = await getExecOutput2("npm", ["config", "get", "allow-scripts"], {
+      cwd: directory,
+      ignoreReturnCode: true,
+      silent: true
+    });
+    const originalAllowScripts = parseAllowScripts(allowScriptsResult.stdout || "");
+    await execute("npm", ["config", "set", "allow-scripts=puppeteer", "--location=project"], { cwd: directory });
+    try {
       await execute("npm", [
-        "config",
-        "set",
-        `allow-scripts=${originalAllowScripts}`,
-        "--location=project"
+        "install",
+        "--prefix",
+        directory,
+        "--omit=dev",
+        "--ignore-scripts=false",
+        "--no-audit",
+        "--no-fund",
+        "--no-save",
+        "--package-lock=false",
+        "--loglevel=error"
       ], { cwd: directory });
-    } else {
-      await execute("npm", ["config", "delete", "allow-scripts", "--location=project"], { cwd: directory });
+    } catch (error2) {
+      installError = error2;
     }
-  } catch (error2) {
-    if (installError) {
-      throw new AggregateError(
-        [installError, error2],
-        `pa11y-ci installation failed and npm allow-scripts could not be restored: ${installError.message}; ${error2.message}`
-      );
+    try {
+      if (originalAllowScripts) {
+        await execute("npm", [
+          "config",
+          "set",
+          `allow-scripts=${originalAllowScripts}`,
+          "--location=project"
+        ], { cwd: directory });
+      } else {
+        await execute("npm", ["config", "delete", "allow-scripts", "--location=project"], { cwd: directory });
+      }
+    } catch (error2) {
+      if (installError) {
+        throw new AggregateError(
+          [installError, error2],
+          `pa11y-ci installation failed and npm allow-scripts could not be restored: ${installError.message}; ${error2.message}`
+        );
+      }
+      throw error2;
     }
-    throw error2;
+  } else {
+    try {
+      await execute("npm", [
+        "install",
+        "--prefix",
+        directory,
+        "--omit=dev",
+        "--ignore-scripts=false",
+        "--no-audit",
+        "--no-fund",
+        "--no-save",
+        "--package-lock=false",
+        "--loglevel=error"
+      ], { cwd: directory });
+    } catch (error2) {
+      installError = error2;
+    }
   }
   if (installError) {
     throw installError;

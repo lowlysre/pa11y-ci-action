@@ -119,7 +119,7 @@ The `pa11y-ci-version` input accepts an npm version range. An exact version fixe
 
 npm 12 blocks dependency install scripts unless the package is allowed. Puppeteer needs its install script to download Chromium. [npm's npm 12 breaking changes](https://github.blog/changelog/2026-06-09-upcoming-breaking-changes-for-npm-v12/) describe this as "npm 12 blocks dependency install scripts by default."
 
-The action temporarily allows the Puppeteer install script while installing pa11y-ci, then restores the previous `allow-scripts` setting. No workflow change is required for the action's runtime install.
+On npm 11 and later, the action temporarily allows the Puppeteer install script while installing pa11y-ci, then restores the previous `allow-scripts` setting. On npm 10, it leaves the setting unchanged because npm 10 does not support `allow-scripts`. No workflow change is required for the action's runtime install.
 
 For project installs or CI setup outside this action, add Puppeteer to the project allowlist:
 

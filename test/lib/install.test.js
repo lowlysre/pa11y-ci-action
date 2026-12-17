@@ -25,7 +25,11 @@ test('installPa11yCi uses a fresh production dependency manifest for every invoc
 			fs.writeFileSync(path.join(binDirectory, 'pa11y-ci.js'), '');
 		}
 	};
-	const getExecOutput = async () => ({exitCode: 0, stdout: '', stderr: ''});
+	const getExecOutput = async (command, args) => ({
+		exitCode: 0,
+		stdout: args[0] === '--version' ? '12.0.0' : '',
+		stderr: ''
+	});
 	for (let index = 0; index < 2; index++) {
 		const binary = await installPa11yCi('4.1.1', {tempDirectory, execute, getExecOutput});
 		assert.ok(fs.existsSync(binary));
@@ -44,7 +48,11 @@ test('installPa11yCi propagates installation failures', async t => {
 	const calls = [];
 	await assert.rejects(installPa11yCi('4.1.1', {
 		tempDirectory,
-		getExecOutput: async () => ({exitCode: 0, stdout: '', stderr: ''}),
+		getExecOutput: async (command, args) => ({
+			exitCode: 0,
+			stdout: args[0] === '--version' ? '12.0.0' : '',
+			stderr: ''
+		}),
 		execute: async (command, args) => {
 			calls.push({command, args});
 			if (args[0] === 'install') {
@@ -65,7 +73,11 @@ test('installPa11yCi propagates installation failures', async t => {
 test('installPa11yCi restores the original allow-scripts setting', async () => {
 	const tempDirectory = fs.mkdtempSync(path.join(os.tmpdir(), 'pa11y-ci-install-test-'));
 	const calls = [];
-	const getExecOutput = async () => ({exitCode: 0, stdout: 'puppeteer,sharp', stderr: ''});
+	const getExecOutput = async (command, args) => ({
+		exitCode: 0,
+		stdout: args[0] === '--version' ? '12.0.0' : 'puppeteer,sharp',
+		stderr: ''
+	});
 	const execute = async (command, args, {cwd}) => {
 		calls.push({command, args});
 		if (args[0] === 'install') {
@@ -82,6 +94,28 @@ test('installPa11yCi restores the original allow-scripts setting', async () => {
 			'--no-audit', '--no-fund', '--no-save', '--package-lock=false', '--loglevel=error'
 		],
 		['config', 'set', 'allow-scripts=puppeteer,sharp', '--location=project']
+	]);
+	fs.rmSync(tempDirectory, {recursive: true, force: true});
+});
+
+test('installPa11yCi skips allow-scripts on npm 10', async () => {
+	const tempDirectory = fs.mkdtempSync(path.join(os.tmpdir(), 'pa11y-ci-install-test-'));
+	const calls = [];
+	const getExecOutput = async () => ({exitCode: 0, stdout: '10.9.9', stderr: ''});
+	const execute = async (command, args, {cwd}) => {
+		calls.push({command, args});
+		if (args[0] === 'install') {
+			const binDirectory = path.join(cwd, 'node_modules', 'pa11y-ci', 'bin');
+			fs.mkdirSync(binDirectory, {recursive: true});
+			fs.writeFileSync(path.join(cwd, 'node_modules', 'pa11y-ci', 'bin', 'pa11y-ci.js'), '');
+		}
+	};
+	await installPa11yCi('4.1.1', {tempDirectory, execute, getExecOutput});
+	assert.deepEqual(calls.map(call => call.args), [
+		[
+			'install', '--prefix', calls[0].args[2], '--omit=dev', '--ignore-scripts=false',
+			'--no-audit', '--no-fund', '--no-save', '--package-lock=false', '--loglevel=error'
+		]
 	]);
 	fs.rmSync(tempDirectory, {recursive: true, force: true});
 });
